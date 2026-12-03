@@ -2824,19 +2824,19 @@ static void drawPerson(const Person& p) {
     // arms
     for (int sd = -1; sd <= 1; sd += 2) {
         float legA = p.ph + (sd > 0 ? 0.f : PI_F);
-        float swW = -26.f * amt * sinf(legA), elW = 10.f + 14.f * amt;
-        float swP = 3.f + 2.f * sinf(t * 0.7f + p.lookPh + sd), elP = 8.f;
+        float swW = -20.f * amt * sinf(legA), elW = 6.f + 8.f * amt;
+        float swP = 1.f + 1.5f * sinf(t * 0.7f + p.lookPh + sd), elP = 5.f;      // arms hang naturally at the sides
         int pp = (watching || p.behavior == 3) ? p.pose : 0;
         if (p.buyer && p.state == 12) pp = 4;                                  // paying / taking the ticket
         else if (p.buyer && p.ticket && p.state == 0) pp = 5;                  // walking off with the ticket held up
         if (pp == 7) { swP = 4.f; elP = 88.f; }                                // receptionist idle: both hands on the counter
         const float aw = (pp >= 4 && pp <= 5 && sd > 0) ? amt * 0.15f : amt;   // ticket hand stays up while walking
-        if (pp == 1 && sd > 0) { swP = 24.f + 4.f * sinf(t * 1.1f + p.lookPh); elP = 30.f + 5.f * sinf(t * 0.9f + p.lookPh); }   // relaxed, small pointing gesture at waist height
-        if (pp == 2 && sd > 0) { swP = 20.f; elP = 92.f; }                                                                    // hand resting in front of the stomach
-        if (pp == 2 && sd < 0) { swP = 12.f; elP = 55.f; }                                                                    // other hand supports it
-        if (pp == 4 && sd > 0) { swP = 58.f + 3.f * sinf(t * 1.1f + p.lookPh); elP = 50.f; }              // holds ticket out to the receptionist
-        if (pp == 5 && sd > 0) { swP = 44.f; elP = 72.f + 3.f * sinf(t * 0.8f + p.lookPh); }              // ticket held up at chest height
-        if (pp == 6 && sd > 0) { swP = 52.f + 4.f * sinf(t * 0.9f + p.lookPh); elP = 48.f + 6.f * sinf(t * 1.3f + p.lookPh); }  // open-palm welcome
+        if (pp == 1 && sd > 0) { swP = 6.f + 2.f * sinf(t * 1.1f + p.lookPh); elP = 12.f + 3.f * sinf(t * 0.9f + p.lookPh); }   // relaxed, small pointing gesture at waist height
+        if (pp == 2 && sd > 0) { swP = 5.f; elP = 10.f; }                                                                    // hand resting in front of the stomach
+        if (pp == 2 && sd < 0) { swP = 2.f; elP = 6.f; }                                                                    // other hand supports it
+        if (pp == 4 && sd > 0) { swP = 14.f; elP = 20.f; }              // holds ticket out to the receptionist
+        if (pp == 5 && sd > 0) { swP = 6.f; elP = 14.f; }              // ticket held up at chest height
+        if (pp == 6 && sd > 0) { swP = 14.f + 2.f * sinf(t * 0.9f + p.lookPh); elP = 24.f + 3.f * sinf(t * 1.3f + p.lookPh); }  // open-palm welcome
         if (pp == 6 && sd < 0) { swP = 4.f; elP = 90.f; }                                                  // other hand rests on the counter
         float sw = lerpf(swP, swW, aw), el = lerpf(elP, elW, aw);
         sw = lerpf(sw, 70.f, pa); el = lerpf(el, 90.f, pa);                    // both hands come together in front of the face
@@ -2926,7 +2926,7 @@ static void drawPerson(const Person& p) {
     if (p.acc == 3) { col3(p.extra); glPushMatrix(); glTranslatef(0.02f, 0.92f, -0.25f); glScalef(0.08f, 0.18f, 0.20f); glutSolidCube(1.0); glPopMatrix(); }
 
     // camera / phone held in both hands in front of the face + flash
-    if (pa > 0.5f && p.cam) {
+    if (pa > 0.25f && p.cam) {
         const float cx = 0.33f, cy = 1.575f;
         if (p.cam == 2) {                                         // DSLR: body, grip, lens, flash unit
             glColor3f(0.07f, 0.07f, 0.08f);
