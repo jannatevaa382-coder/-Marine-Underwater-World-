@@ -1,5 +1,15 @@
 // ===================================================================
-//  SEA AQUARIUM  -  C++ / OpenGL (fixed pipeline) / FreeGLUT        (v4)
+//  SEA AQUARIUM  -  C++ / OpenGL (fixed pipeline) / FreeGLUT        (v8)
+//  v8 : NEW SHARK MODEL (streamlined body, dorsal / pectoral / tail fins, gills, mouth, S-wave swimming);
+//       exit hall has no desk any more; outside both halls: shops + office buildings, road, moving cars and a bus.
+//  v7 : smaller monitor (receptionist fully visible), more natural bent arms when handing over tickets.
+//  v6 : LIVING TICKET OFFICE - buyers queue, get served, take the ticket and walk into the tunnel, then explore,
+//       stop to look / take photos and walk on; they loop back to the queue.  Shark bigger, turtle and jellyfish smaller
+//       (SHARK_K / TURTLE_K / JELLY_K near the top).
+//  v5 : TICKET OFFICE - a friendly receptionist (blue cardigan, long hair, open-palm gesture) stands
+//       behind a real counter with monitor + printer under a white hanging "TICKETS" sign; two men and
+//       a woman queue in front holding paper tickets.  People model upgraded (eyes, brows, ears, jaw,
+//       smile, collar, belt, optional beard) so the men look natural, not cartoonish.
 //  v4 : REAL-WORLD SCALE FIX - visitors are scaled up (PS) so they match the
 //       tunnel, sharks, divers and reef; the small reef fish are scaled down
 //       (FISH_K); furniture, rails, queue posts and the camera eye height were
@@ -84,6 +94,9 @@ static const float TUNNEL_CLEAR = TUNNEL_R + 2.5f;              // keep fish thi
 // ---- REAL-WORLD SCALE BALANCE ----
 static const float PS     = 2.2f;   // visitors are drawn PS times larger so they match the tunnel / sea life
 static const float FISH_K = 0.6f;   // the small reef fish are drawn this much smaller
+static const float SHARK_K  = 1.45f;  // sharks are drawn BIGGER (the biggest animals in the tank)
+static const float TURTLE_K = 0.55f;  // turtles are clearly smaller than the sharks
+static const float JELLY_K  = 0.40f;  // jellyfish are small
 
 // ---------------------------------------------------------------- globals
 static int   winW = 1280, winH = 720;
@@ -1080,51 +1093,163 @@ static void drawRay(const Pose& s, float tsh, float sc) {
     glPopMatrix();
 }
 
-static void drawShark(const Pose& s, float sc, int kind, float ph) {
-    float wag = sinf(simT * 2.5f + ph) * 10.f;
-    float top[3], bel[3], tip[3];
-    if (kind == 1)      { top[0] = 0.45f; top[1] = 0.42f; top[2] = 0.38f; bel[0] = 0.92f; bel[1] = 0.92f; bel[2] = 0.90f; }
-    else if (kind == 2) { top[0] = 0.52f; top[1] = 0.50f; top[2] = 0.46f; bel[0] = 0.88f; bel[1] = 0.88f; bel[2] = 0.84f; }
-    else                { top[0] = 0.48f; top[1] = 0.53f; top[2] = 0.58f; bel[0] = 0.90f; bel[1] = 0.92f; bel[2] = 0.95f; }
-    for (int i = 0; i < 3; i++) tip[i] = (kind == 1) ? 0.97f : top[i];
-    float hl = (kind == 2) ? 2.3f : 2.6f, hx = (kind == 2) ? 1.0f : 1.2f;
+// ---------------------------------------------------------------------------------------------
+//  SHARK (v8) - a real shark silhouette: lofted torpedo body (pointed conical snout, deepest at ~30 %,
+//  long tapering tail stalk), counter-shaded grey back / white belly, tall curved dorsal fin, big swept
+//  pectoral fins, small pelvic / anal / 2nd dorsal fins, a crescent tail (upper lobe longer), gill slits,
+//  mouth line and eyes.  kind 0 = great white, 1 = reef shark (white fin tips), 2 = hammerhead.
+//  The body swims with a smooth S-wave that grows towards the tail.
+// ---------------------------------------------------------------------------------------------
+static const float SH_X0 = 3.6f, SH_LEN = 7.6f, SH_H = 1.0f, SH_W = 0.80f;
+static float sharkF(float t) {                                     // 0..1 body thickness profile along the length
+    const float tm = 0.30f, fEnd = 0.20f;
+    if (t <= 0.f) return 0.f;
+    if (t < tm) { float s = (tm - t) / tm; return powf(1.f - powf(s, 1.7f), 1.f / 1.7f); }
+    float u = (t - tm) / (1.f - tm);
+    return fEnd + (1.f - fEnd) * (0.5f + 0.5f * cosf(PI_F * powf(u, 0.9f)));
+}
+static float sharkZoff(float t, float ph) { return 0.55f * powf(t, 1.5f) * sinf(simT * 2.5f + ph - t * 5.0f); }
+static void sharkSurf(float t, float a, float k, float ph, float* o) {
+    float f = sharkF(t), sa = sinf(a);
+    o[0] = SH_X0 - SH_LEN * t;
+    o[1] = sa * SH_H * f * (sa > 0 ? 1.f : 0.82f) * k;
+    o[2] = cosf(a) * SH_W * f * k + sharkZoff(t, ph);
+}
+static void sharkFan(const float* c, const float pts[][3], const float cols[][3], int n, const float* cc) {
+    glBegin(GL_TRIANGLES);
+    for (int i = 0; i < n; i++) {
+        const float* a = pts[i]; const float* b = pts[(i + 1) % n];
+        float e1[3] = {a[0] - c[0], a[1] - c[1], a[2] - c[2]}, e2[3] = {b[0] - c[0], b[1] - c[1], b[2] - c[2]};
+        float nx = e1[1] * e2[2] - e1[2] * e2[1], ny = e1[2] * e2[0] - e1[0] * e2[2], nz = e1[0] * e2[1] - e1[1] * e2[0];
+        float l = sqrtf(nx * nx + ny * ny + nz * nz) + 1e-6f; glNormal3f(nx / l, ny / l, nz / l);
+        glColor3fv(cc); glVertex3fv(c);
+        glColor3fv(cols[i]); glVertex3fv(a);
+        glColor3fv(cols[(i + 1) % n]); glVertex3fv(b);
+    }
+    glEnd();
+}
 
+static void drawShark(const Pose& s, float sc, int kind, float ph) {
+    float top[3], bel[3], tip[3], fin[3];
+    if (kind == 1)      { top[0] = 0.45f; top[1] = 0.43f; top[2] = 0.40f; bel[0] = 0.93f; bel[1] = 0.93f; bel[2] = 0.91f; }
+    else if (kind == 2) { top[0] = 0.50f; top[1] = 0.48f; top[2] = 0.43f; bel[0] = 0.88f; bel[1] = 0.88f; bel[2] = 0.84f; }
+    else                { top[0] = 0.42f; top[1] = 0.47f; top[2] = 0.53f; bel[0] = 0.92f; bel[1] = 0.94f; bel[2] = 0.96f; }
+    for (int i = 0; i < 3; i++) { tip[i] = (kind == 1) ? 0.97f : top[i] * 0.85f; fin[i] = top[i] * 0.92f; }
+
+    const int NS = 48, NR = 24;
     glPushMatrix();
     glTranslatef(s.p.x, s.p.y, s.p.z);
     glRotatef(s.yaw, 0, 1, 0); glRotatef(s.pitch, 0, 0, 1);
     glScalef(sc, sc, sc);
-    glColor3fv(bel);
-    glPushMatrix(); glTranslatef(hx, -0.14f, 0); glScalef(hl - 0.02f, 0.85f, 0.8f); glutSolidSphere(1.0, 20, 14); glPopMatrix();
-    glColor3fv(top);
-    glPushMatrix(); glTranslatef(hx, 0, 0); glScalef(hl, 0.85f, 0.8f); glutSolidSphere(1.0, 20, 14); glPopMatrix();
-    glNormal3f(0, 0, 1);
-    glBegin(GL_TRIANGLES);
-    glVertex3f(1.8f, 0.75f, 0); glVertex3f(0.2f, 0.8f, 0); glColor3fv(tip); glVertex3f(0.5f, 2.0f, 0); glColor3fv(top);
-    for (int sd = -1; sd <= 1; sd += 2) {
-        glVertex3f(1.8f, -0.4f, sd * 0.6f); glVertex3f(0.6f, -0.4f, sd * 0.6f); glColor3fv(tip); glVertex3f(0.2f, -1.0f, sd * 2.2f); glColor3fv(top);
+    glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_TRUE);
+
+    // ---------- lofted body ----------
+    for (int i = 0; i < NS - 1; i++) {
+        glBegin(GL_QUAD_STRIP);
+        for (int j = 0; j <= NR; j++) {
+            float a = 2.f * PI_F * j / NR;
+            for (int q = 1; q >= 0; q--) {
+                float t = (float)(i + q) / (NS - 1);
+                float f = sharkF(t), sa = sinf(a), ca = cosf(a);
+                float hh = SH_H * f * (sa > 0 ? 1.f : 0.82f), ww = SH_W * f;
+                float x = SH_X0 - SH_LEN * t, y = sa * hh, z = ca * ww + sharkZoff(t, ph);
+                float nx = 0, ny = sa, nz = ca;
+                if (f > 0.02f) {
+                    float e = 0.01f, dfdt = (sharkF(t + e) - sharkF(t - e)) / (2 * e);
+                    nx = dfdt / SH_LEN;                                                  // surface slope along the body
+                    ny = sa / (SH_H * (sa > 0 ? 1.f : 0.82f)); nz = ca / SH_W;
+                } else { nx = 1; ny = 0; nz = 0; }
+                float l = sqrtf(nx * nx + ny * ny + nz * nz) + 1e-6f; glNormal3f(nx / l, ny / l, nz / l);
+                float m = smoothstepf(-0.30f, 0.06f, sa);                          // 0 = white belly, 1 = grey back
+                glColor3f(lerpf(bel[0], top[0], m), lerpf(bel[1], top[1], m), lerpf(bel[2], top[2], m));
+                glVertex3f(x, y, z);
+            }
+        }
+        glEnd();
     }
-    glEnd();
-    glColor3f(0, 0, 0);
-    if (kind == 2) {
+    if (kind == 2) {                                                              // hammerhead: flat wide head
         glColor3fv(top);
-        glPushMatrix(); glTranslatef(3.45f, -0.02f, 0); glScalef(0.42f, 0.13f, 1.1f); glutSolidSphere(1.0, 14, 10); glPopMatrix();
-        glColor3f(0, 0, 0);
-        for (int sd = -1; sd <= 1; sd += 2) { glPushMatrix(); glTranslatef(3.62f, 0.05f, sd * 1.02f); glutSolidSphere(0.1, 6, 6); glPopMatrix(); }
+        glPushMatrix(); glTranslatef(3.15f, -0.05f, 0); glScalef(0.55f, 0.16f, 1.45f); glutSolidSphere(1.0, 16, 10); glPopMatrix();
+        glColor3f(0.02f, 0.02f, 0.02f);
+        for (int sd = -1; sd <= 1; sd += 2) { glPushMatrix(); glTranslatef(3.15f, 0.04f, sd * 1.38f); glutSolidSphere(0.1, 8, 6); glPopMatrix(); }
     } else {
-        for (int sd = -1; sd <= 1; sd += 2) { glPushMatrix(); glTranslatef(3.0f, 0.25f, sd * 0.57f); glutSolidSphere(0.1, 6, 6); glPopMatrix(); }
+        glColor3f(0.02f, 0.02f, 0.02f);
+        for (int sd = -1; sd <= 1; sd += 2) {                                      // eyes
+            float p[3]; sharkSurf(0.115f, sd > 0 ? 0.28f : PI_F - 0.28f, 1.0f, ph, p);
+            glPushMatrix(); glTranslatef(p[0], p[1], p[2]); glutSolidSphere(0.085, 8, 6); glPopMatrix();
+        }
     }
-    glColor3fv(top);
-    glPushMatrix();
-    glTranslatef(-0.5f, 0, 0); glRotatef(wag * 0.4f, 0, 1, 0);
-    glPushMatrix(); glTranslatef(-1.2f, 0, 0); glScalef(2.0f, 0.65f, 0.58f); glutSolidSphere(1.0, 16, 12); glPopMatrix();
-    glTranslatef(-2.6f, 0, 0); glRotatef(wag, 0, 1, 0);
-    glPushMatrix(); glTranslatef(-0.8f, 0, 0); glScalef(1.6f, 0.35f, 0.3f); glutSolidSphere(1.0, 14, 10); glPopMatrix();
-    glNormal3f(0, 0, 1);
-    glBegin(GL_TRIANGLES);
-    glVertex3f(-1.2f, 0.05f, 0); glColor3fv(tip); glVertex3f(-2.6f, 1.6f, 0); glColor3fv(top); glVertex3f(-2.0f, 0.0f, 0);
-    glVertex3f(-1.2f, -0.05f, 0); glVertex3f(-2.0f, 0.0f, 0); glVertex3f(-2.5f, -0.9f, 0);
-    glEnd();
-    glPopMatrix();
+
+    // ---------- fins ----------
+    float zb;
+    {   // first dorsal fin: tall, swept back, concave trailing edge
+        zb = sharkZoff(0.36f, ph); float y0 = 0.95f;
+        float c[3] = {0.80f, y0 + 0.35f, zb};
+        float P[8][3] = {{1.65f, y0 - 0.12f, zb}, {1.30f, y0 + 0.55f, zb}, {0.95f, y0 + 1.15f, zb}, {0.55f, y0 + 1.65f, zb},
+                         {0.50f, y0 + 0.95f, zb}, {0.32f, y0 + 0.40f, zb}, {0.05f, y0 - 0.05f, zb}, {0.60f, y0 - 0.15f, zb}};
+        float C[8][3]; for (int i = 0; i < 8; i++) { const float* cc = (i == 3) ? tip : fin; C[i][0] = cc[0]; C[i][1] = cc[1]; C[i][2] = cc[2]; }
+        sharkFan(c, P, C, 8, fin);
+    }
+    for (int sd = -1; sd <= 1; sd += 2) {   // pectoral fins: large, swept back, pointing down and out
+        zb = sharkZoff(0.27f, ph);
+        float c[3] = {1.15f, -0.75f, zb + sd * 1.0f};
+        float P[7][3] = {{1.95f, -0.45f, zb + sd * 0.62f}, {1.40f, -0.80f, zb + sd * 1.25f}, {0.75f, -1.15f, zb + sd * 1.95f},
+                         {0.00f, -1.50f, zb + sd * 2.55f}, {0.20f, -1.00f, zb + sd * 1.70f}, {0.45f, -0.72f, zb + sd * 1.05f},
+                         {0.75f, -0.45f, zb + sd * 0.62f}};
+        float C[7][3]; for (int i = 0; i < 7; i++) { const float* cc = (i == 3) ? tip : bel; C[i][0] = cc[0] * 0.6f + top[0] * 0.4f; C[i][1] = cc[1] * 0.6f + top[1] * 0.4f; C[i][2] = cc[2] * 0.6f + top[2] * 0.4f; }
+        sharkFan(c, P, C, 7, top);
+    }
+    for (int sd = -1; sd <= 1; sd += 2) {   // pelvic fins
+        zb = sharkZoff(0.55f, ph);
+        float c[3] = {-0.45f, -0.68f, zb + sd * 0.45f};
+        float P[3][3] = {{-0.15f, -0.62f, zb + sd * 0.28f}, {-0.85f, -1.0f, zb + sd * 0.85f}, {-0.90f, -0.60f, zb + sd * 0.30f}};
+        float C[3][3]; for (int i = 0; i < 3; i++) { C[i][0] = fin[0]; C[i][1] = fin[1]; C[i][2] = fin[2]; }
+        sharkFan(c, P, C, 3, fin);
+    }
+    {   // second dorsal + anal fin
+        zb = sharkZoff(0.70f, ph);
+        float c1[3] = {-1.95f, 0.50f, zb}; float P1[3][3] = {{-1.55f, 0.38f, zb}, {-2.05f, 0.95f, zb}, {-2.35f, 0.32f, zb}};
+        float c2[3] = {-2.25f, -0.35f, zb}; float P2[3][3] = {{-1.95f, -0.28f, zb}, {-2.60f, -0.80f, zb}, {-2.60f, -0.28f, zb}};
+        float C[3][3]; for (int i = 0; i < 3; i++) { C[i][0] = fin[0]; C[i][1] = fin[1]; C[i][2] = fin[2]; }
+        sharkFan(c1, P1, C, 3, fin); sharkFan(c2, P2, C, 3, fin);
+    }
+    {   // tail fin (caudal): upper lobe longer than lower, follows the tail stalk
+        float zE = sharkZoff(1.0f, ph), zP = sharkZoff(0.94f, ph);
+        float ang = atan2f(zE - zP, 0.06f * SH_LEN) * 180.f / PI_F;
+        glPushMatrix();
+        glTranslatef(SH_X0 - SH_LEN + 0.15f, 0.f, zE); glRotatef(ang, 0, 1, 0);
+        float c[3] = {-0.60f, 0.05f, 0.f};
+        float P[11][3] = {{0.25f, 0.22f, 0}, {-0.40f, 0.85f, 0}, {-1.20f, 1.70f, 0}, {-2.60f, 2.80f, 0}, {-1.80f, 1.40f, 0}, {-1.50f, 0.10f, 0},
+                          {-1.55f, -0.70f, 0}, {-2.00f, -1.50f, 0}, {-1.20f, -1.10f, 0}, {-0.40f, -0.60f, 0}, {0.25f, -0.20f, 0}};
+        float C[11][3]; for (int i = 0; i < 11; i++) { const float* cc = (i == 3 || i == 7) ? tip : fin; C[i][0] = cc[0]; C[i][1] = cc[1]; C[i][2] = cc[2]; }
+        sharkFan(c, P, C, 11, fin);
+        glPopMatrix();
+    }
+    glLightModeli(GL_LIGHT_MODEL_TWO_SIDE, GL_FALSE);
+
+    // ---------- gill slits + mouth (dark lines) ----------
+    GLboolean wasLit = glIsEnabled(GL_LIGHTING);
+    glDisable(GL_LIGHTING);
+    glColor3f(0.10f, 0.11f, 0.13f); glLineWidth(2.0f);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        for (int g = 0; g < 5; g++) {
+            float t = 0.185f + g * 0.017f;
+            glBegin(GL_LINE_STRIP);
+            for (int u = 0; u <= 6; u++) {
+                float a = lerpf(1.05f, -0.15f, u / 6.f); if (sd < 0) a = PI_F - a;
+                float p[3]; sharkSurf(t + 0.004f * sinf(u * 0.5f), a, 1.012f, ph, p); glVertex3fv(p);
+            }
+            glEnd();
+        }
+        glBegin(GL_LINE_STRIP);                                                    // mouth crescent under the snout
+        for (int u = 0; u <= 10; u++) {
+            float w = u / 10.f, a = -PI_F * 0.5f + sd * (PI_F * 0.5f - 0.55f) * w;
+            float p[3]; sharkSurf(0.05f + 0.15f * w, a, 1.012f, ph, p); glVertex3fv(p);
+        }
+        glEnd();
+    }
+    glLineWidth(1.f);
+    if (wasLit) glEnable(GL_LIGHTING);
     glPopMatrix();
 }
 
@@ -1672,6 +1797,204 @@ static void flatTree(float x, float z, float h, float k) {
     for (int i = 0; i < 4; i++) { glPushMatrix(); glTranslatef(x + sinf(i * 2.1f) * 0.9f, TUNNEL_Y + h + 0.6f * i * 0.5f, z + cosf(i * 2.1f) * 0.9f); glutSolidSphere(1.7f - 0.2f * i, 10, 8); glPopMatrix(); }
 }
 
+// ---------------------------------------------------------------------------------------------
+//  OUTSIDE WORLD (seen through the open glass doors of BOTH halls): lawn, plaza, pavement, a two-lane road
+//  with moving cars + a bus, shops / office buildings with lit windows at night, a far skyline, trees, lamps.
+//  Everything is drawn in the hall's local frame (z grows from the doors outward).
+// ---------------------------------------------------------------------------------------------
+static void qd(float x0, float z0, float x1, float z1, float y, float r, float g, float b) {   // flat ground rectangle
+    glBegin(GL_QUADS); glColor3f(r, g, b);
+    glVertex3f(x0, y, z0); glVertex3f(x1, y, z0); glVertex3f(x1, y, z1); glVertex3f(x0, y, z1); glEnd();
+}
+static void wheel(float x, float y, float z, float r, float w) {
+    glColor3f(0.05f, 0.05f, 0.06f);
+    glPushMatrix(); glTranslatef(x, y, z - w * 0.5f); gluCylinder(quad, r, r, w, 14, 1); gluDisk(quad, 0, r, 14, 1);
+    glTranslatef(0, 0, w); gluDisk(quad, 0, r, 14, 1);
+    glColor3f(0.65f, 0.67f, 0.70f); glTranslatef(0, 0, 0.02f); gluDisk(quad, 0, r * 0.52f, 12, 1);
+    glPopMatrix();
+}
+// one car, front pointing +x.  (cr,cg,cb) = paint, kind 0 = saloon, 1 = SUV / taller
+static void drawCar(float cr, float cg, float cb, int kind, float ko) {
+    float hs = kind ? 1.18f : 1.f;
+    float y0 = TUNNEL_Y;
+    lobbyK = ko;
+    boxC(-4.8f, y0 + 0.75f, -2.1f, 4.8f, y0 + 2.3f * hs, 2.1f, cr, cg, cb);                         // lower body
+    boxC(-4.9f, y0 + 0.75f, -2.0f, -4.8f, y0 + 1.0f, 2.0f, 0.15f, 0.15f, 0.17f);                    // bumpers
+    boxC(4.8f, y0 + 0.75f, -2.0f, 4.9f, y0 + 1.0f, 2.0f, 0.15f, 0.15f, 0.17f);
+    float yb = y0 + 2.3f * hs, yt = y0 + 3.75f * hs, w = 1.82f;                                     // cabin (trapezoid prism)
+    float X[4] = {-3.5f, 2.2f, 0.9f, -2.3f}, Y[4] = {yb, yb, yt, yt};
+    float sh = (cr + cg + cb) / 3.f;
+    glBegin(GL_QUADS);
+    for (int i = 0; i < 4; i++) {
+        int j = (i + 1) & 3; float k = (i == 2) ? 1.0f : 0.85f;
+        glColor3f(cr * ko * k, cg * ko * k, cb * ko * k);
+        glVertex3f(X[i], Y[i], -w); glVertex3f(X[j], Y[j], -w); glVertex3f(X[j], Y[j], w); glVertex3f(X[i], Y[i], w);
+    }
+    glColor3f(cr * ko * 0.8f, cg * ko * 0.8f, cb * ko * 0.8f);
+    for (int sd = -1; sd <= 1; sd += 2) for (int i = 0; i < 4; i++) glVertex3f(X[i], Y[i], sd * w);
+    glEnd();
+    (void)sh;
+    // windows (dark glass)
+    glColor3f(0.10f * ko + 0.04f, 0.16f * ko + 0.05f, 0.24f * ko + 0.07f);
+    glBegin(GL_QUADS);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        float zz = sd * (w + 0.02f), dy = (yt - yb);
+        glVertex3f(-3.0f, yb + 0.18f * dy, zz); glVertex3f(1.75f, yb + 0.18f * dy, zz);
+        glVertex3f(0.75f, yt - 0.14f * dy, zz); glVertex3f(-2.0f, yt - 0.14f * dy, zz);
+    }
+    glVertex3f(2.22f, yb + 0.22f * (yt - yb), -1.55f); glVertex3f(2.22f, yb + 0.22f * (yt - yb), 1.55f);        // windscreen
+    glVertex3f(1.00f, yt - 0.10f * (yt - yb), 1.55f);  glVertex3f(1.00f, yt - 0.10f * (yt - yb), -1.55f);
+    glVertex3f(-3.55f, yb + 0.22f * (yt - yb), -1.55f); glVertex3f(-3.55f, yb + 0.22f * (yt - yb), 1.55f);     // rear window
+    glVertex3f(-2.40f, yt - 0.10f * (yt - yb), 1.55f);  glVertex3f(-2.40f, yt - 0.10f * (yt - yb), -1.55f);
+    glEnd();
+    // lights (always bright)
+    glColor3f(1.f, 0.95f, 0.72f);
+    glBegin(GL_QUADS);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        glVertex3f(4.84f, y0 + 1.35f, sd * 0.8f); glVertex3f(4.84f, y0 + 1.35f, sd * 1.7f);
+        glVertex3f(4.84f, y0 + 1.80f, sd * 1.7f); glVertex3f(4.84f, y0 + 1.80f, sd * 0.8f);
+    }
+    glColor3f(0.85f, 0.05f, 0.05f);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        glVertex3f(-4.84f, y0 + 1.35f, sd * 0.8f); glVertex3f(-4.84f, y0 + 1.35f, sd * 1.7f);
+        glVertex3f(-4.84f, y0 + 1.80f, sd * 1.7f); glVertex3f(-4.84f, y0 + 1.80f, sd * 0.8f);
+    }
+    glEnd();
+    for (int sx = -1; sx <= 1; sx += 2) for (int sd = -1; sd <= 1; sd += 2) wheel(sx * 3.0f, y0 + 0.95f, sd * 2.1f, 0.95f, 0.7f);
+}
+static void drawBus(float ko) {
+    float y0 = TUNNEL_Y; lobbyK = ko;
+    boxC(-11.5f, y0 + 0.9f, -2.3f, 11.5f, y0 + 6.4f, 2.3f, 0.92f, 0.62f, 0.10f);                    // yellow-orange body
+    boxC(-11.5f, y0 + 0.9f, -2.3f, 11.5f, y0 + 1.8f, 2.3f, 0.25f, 0.25f, 0.28f);                    // dark skirt
+    glColor3f(0.10f * ko + 0.04f, 0.16f * ko + 0.05f, 0.24f * ko + 0.07f);
+    glBegin(GL_QUADS);
+    for (int sd = -1; sd <= 1; sd += 2)
+        for (int i = 0; i < 6; i++) {
+            float x = -10.4f + i * 3.5f, zz = sd * 2.32f;
+            glVertex3f(x, y0 + 3.2f, zz); glVertex3f(x + 3.0f, y0 + 3.2f, zz); glVertex3f(x + 3.0f, y0 + 5.6f, zz); glVertex3f(x, y0 + 5.6f, zz);
+        }
+    glVertex3f(11.52f, y0 + 3.0f, -2.0f); glVertex3f(11.52f, y0 + 3.0f, 2.0f); glVertex3f(11.52f, y0 + 5.7f, 2.0f); glVertex3f(11.52f, y0 + 5.7f, -2.0f);
+    glColor3f(1.f, 0.95f, 0.72f);
+    for (int sd = -1; sd <= 1; sd += 2) {
+        glVertex3f(11.53f, y0 + 1.6f, sd * 1.0f); glVertex3f(11.53f, y0 + 1.6f, sd * 1.9f); glVertex3f(11.53f, y0 + 2.2f, sd * 1.9f); glVertex3f(11.53f, y0 + 2.2f, sd * 1.0f);
+    }
+    glEnd();
+    for (int i = 0; i < 3; i++) for (int sd = -1; sd <= 1; sd += 2) wheel(-7.5f + i * 7.f, y0 + 1.05f, sd * 2.25f, 1.05f, 0.8f);
+}
+static void drawBuilding(float cx, float zf, float w, float h, float d, float r, float g, float b, float ko, int seed, bool windows) {
+    float y0 = TUNNEL_Y;
+    lobbyK = ko;
+    boxC(cx - w * 0.5f, y0, zf, cx + w * 0.5f, y0 + h, zf + d, r, g, b);
+    boxC(cx - w * 0.5f - 0.3f, y0 + h, zf - 0.3f, cx + w * 0.5f + 0.3f, y0 + h + 0.8f, zf + d + 0.3f, r * 0.7f, g * 0.7f, b * 0.7f);   // roof edge
+    if (!windows) return;
+    // shop front at street level + awning
+    glBegin(GL_QUADS);
+    glColor3f(0.20f * ko + 0.05f, 0.34f * ko + 0.08f, 0.42f * ko + 0.10f);
+    glVertex3f(cx - w * 0.5f + 0.8f, y0 + 0.2f, zf - 0.04f); glVertex3f(cx + w * 0.5f - 0.8f, y0 + 0.2f, zf - 0.04f);
+    glVertex3f(cx + w * 0.5f - 0.8f, y0 + 4.2f, zf - 0.04f); glVertex3f(cx - w * 0.5f + 0.8f, y0 + 4.2f, zf - 0.04f);
+    glEnd();
+    static const float AW[4][3] = {{0.80f, 0.15f, 0.15f}, {0.15f, 0.50f, 0.75f}, {0.20f, 0.60f, 0.30f}, {0.90f, 0.65f, 0.12f}};
+    boxC(cx - w * 0.5f + 0.4f, y0 + 4.2f, zf - 1.3f, cx + w * 0.5f - 0.4f, y0 + 4.7f, zf, AW[seed & 3][0], AW[seed & 3][1], AW[seed & 3][2]);
+    // window grid
+    int cols = (int)((w - 2.f) / 3.3f), rows = (int)((h - 7.f) / 4.2f);
+    float gx = (w - 1.6f) / cols;
+    glBegin(GL_QUADS);
+    for (int c = 0; c < cols; c++)
+        for (int rr = 0; rr < rows; rr++) {
+            unsigned hsh = (unsigned)(seed * 7919 + c * 104729 + rr * 15485863) * 2654435761u;
+            bool lit = ((hsh >> 13) & 7) < 4;
+            if (day > 0.5f || !lit) glColor3f(0.22f * ko + 0.06f, 0.36f * ko + 0.08f, 0.50f * ko + 0.10f);
+            else                    glColor3f(1.0f, 0.86f, 0.45f);
+            float x = cx - w * 0.5f + 0.8f + c * gx + gx * 0.15f, y = y0 + 5.6f + rr * 4.2f;
+            glVertex3f(x, y, zf - 0.04f); glVertex3f(x + gx * 0.7f, y, zf - 0.04f);
+            glVertex3f(x + gx * 0.7f, y + 2.5f, zf - 0.04f); glVertex3f(x, y + 2.5f, zf - 0.04f);
+        }
+    glEnd();
+}
+
+static void drawOutside(float L) {
+    const float y0 = TUNNEL_Y;
+    const float ko = lerpf(0.30f, 1.f, day);
+    float hz[3] = {lerpf(0.10f, 0.78f, day), lerpf(0.14f, 0.90f, day), lerpf(0.30f, 1.00f, day)};
+    float tp[3] = {lerpf(0.01f, 0.25f, day), lerpf(0.02f, 0.50f, day), lerpf(0.08f, 0.95f, day)};
+    GLboolean fogWas = glIsEnabled(GL_FOG); glDisable(GL_FOG);
+
+    // sky
+    glBegin(GL_QUADS);
+    glColor3f(hz[0], hz[1], hz[2]); glVertex3f(-170, y0 - 1, L + 115); glVertex3f(170, y0 - 1, L + 115);
+    glColor3f(tp[0], tp[1], tp[2]); glVertex3f(170, y0 + 110, L + 115); glVertex3f(-170, y0 + 110, L + 115);
+    glEnd();
+    // ground layers
+    qd(-170, L, 170, L + 9.f, y0 - 0.08f, 0.20f * ko, 0.52f * ko, 0.22f * ko);                 // lawn
+    qd(-4.6f, L, 4.6f, L + 9.f, y0 - 0.06f, 0.62f * ko, 0.60f * ko, 0.56f * ko);               // entrance path
+    qd(-170, L + 9.f, 170, L + 11.5f, y0 - 0.05f, 0.58f * ko, 0.58f * ko, 0.60f * ko);         // near pavement
+    qd(-170, L + 11.5f, 170, L + 27.5f, y0 - 0.09f, 0.15f * ko, 0.16f * ko, 0.18f * ko);       // road
+    qd(-170, L + 27.5f, 170, L + 31.f, y0 - 0.05f, 0.58f * ko, 0.58f * ko, 0.60f * ko);        // far pavement
+    qd(-170, L + 31.f, 170, L + 120.f, y0 - 0.07f, 0.40f * ko, 0.41f * ko, 0.43f * ko);        // city ground
+    glBegin(GL_QUADS);                                                                          // road markings
+    glColor3f(0.92f * ko, 0.92f * ko, 0.80f * ko);
+    for (float x = -120.f; x < 120.f; x += 9.f) {
+        glVertex3f(x, y0 - 0.075f, L + 19.35f); glVertex3f(x + 4.5f, y0 - 0.075f, L + 19.35f);
+        glVertex3f(x + 4.5f, y0 - 0.075f, L + 19.65f); glVertex3f(x, y0 - 0.075f, L + 19.65f);
+    }
+    glColor3f(0.95f * ko, 0.95f * ko, 0.95f * ko);
+    for (float z = L + 12.f; z < L + 27.f; z += 2.0f) {                                         // zebra crossing in front of the doors
+        glVertex3f(-4.5f, y0 - 0.07f, z); glVertex3f(4.5f, y0 - 0.07f, z);
+        glVertex3f(4.5f, y0 - 0.07f, z + 1.0f); glVertex3f(-4.5f, y0 - 0.07f, z + 1.0f);
+    }
+    glEnd();
+
+    // far skyline (muted)
+    {
+        static const float FH[10] = {70, 52, 84, 60, 96, 66, 78, 56, 90, 62};
+        for (int i = 0; i < 10; i++) {
+            float m = lerpf(0.5f, 0.95f, day);
+            drawBuilding(-81.f + i * 18.f, L + 62.f, 14.f, FH[i], 14.f, hz[0] * 0.7f * m, hz[1] * 0.72f * m, hz[2] * 0.80f * m, 1.f, i, false);
+        }
+    }
+    // street-front buildings / shops
+    {
+        static const float BH[11] = {30, 46, 26, 58, 36, 64, 32, 50, 24, 44, 34};
+        static const float BC[6][3] = {{0.80f, 0.74f, 0.64f}, {0.62f, 0.68f, 0.76f}, {0.78f, 0.52f, 0.42f}, {0.70f, 0.72f, 0.70f}, {0.55f, 0.60f, 0.52f}, {0.86f, 0.82f, 0.72f}};
+        for (int i = 0; i < 11; i++) {
+            const float* c = BC[(i * 5 + 1) % 6];
+            drawBuilding(-90.f + i * 18.f, L + 33.f, 15.f, BH[i], 16.f, c[0], c[1], c[2], ko, i + 3, true);
+        }
+    }
+    // trees + street lamps
+    for (int i = -4; i <= 4; i++) {
+        if (i == 0) continue;
+        flatTree(i * 11.f + 3.f, L + 5.f, 4.5f + (i & 1) * 1.5f, ko);
+        if (i % 2) flatTree(i * 14.f, L + 29.2f, 4.f, ko);
+    }
+    for (int i = -6; i <= 6; i++) {
+        float lx = i * 14.f + 7.f;
+        glColor3f(0.25f * ko + 0.05f, 0.25f * ko + 0.05f, 0.28f * ko + 0.05f);
+        glPushMatrix(); glTranslatef(lx, y0, L + 10.2f); glRotatef(-90, 1, 0, 0); gluCylinder(quad, 0.14f, 0.10f, 6.5f, 6, 1); glPopMatrix();
+        glColor3f(1.f, 0.92f, 0.65f);
+        glPushMatrix(); glTranslatef(lx, y0 + 6.6f, L + 10.2f); glutSolidSphere(0.35f, 8, 6); glPopMatrix();
+    }
+
+    // ---- traffic: cars loop along two lanes (x = -100 ... +100), no state needed ----
+    struct Veh { int type; float lane, dir, spd, off; float c[3]; };
+    static const Veh V[4] = {
+        {0, 15.5f,  1.f, 17.f,   0.f, {0.80f, 0.10f, 0.10f}},      // red saloon
+        {1, 15.5f,  1.f, 17.f, 100.f, {0.92f, 0.92f, 0.94f}},      // white SUV
+        {0, 23.5f, -1.f, 14.f,  40.f, {0.12f, 0.30f, 0.75f}},      // blue saloon
+        {2, 23.5f, -1.f, 14.f, 140.f, {0, 0, 0}}                   // bus
+    };
+    for (int i = 0; i < 4; i++) {
+        const Veh& v = V[i];
+        float x = fmodf(simT * v.spd + v.off, 220.f) - 110.f;
+        glPushMatrix();
+        glTranslatef(v.dir * x, 0.f, L + v.lane);
+        if (v.dir < 0) glRotatef(180.f, 0, 1, 0);
+        if (v.type == 2) drawBus(ko); else drawCar(v.c[0], v.c[1], v.c[2], v.type, ko);
+        glPopMatrix();
+    }
+    if (fogWas) glEnable(GL_FOG);
+}
+
 // Entrance (side = +1) and exit (side = -1) hall.  Built in a local frame whose z axis
 // points from the tank wall outward to the glass doors.
 static void drawLobby(int side) {
@@ -1740,14 +2063,39 @@ static void drawLobby(int side) {
             for (int q = 0; q < 3; q++) { glPushMatrix(); glTranslatef(px + 0.25f * sinf(q * 2.f), y0 + 1.5f + 0.5f * q, pzz + 0.25f * cosf(q * 2.f)); glutSolidSphere(0.75f - 0.12f * q, 9, 7); glPopMatrix(); }
         }
     }
-    // ticket / souvenir desk and its sign (left wall) - counter at waist height of the visitors
-    boxC(-11.1f, y0, 7.5f, -7.6f, y0 + 2.4f, 12.f, 0.55f, 0.35f, 0.20f);
-    boxC(-11.3f, y0 + 2.4f, 7.3f, -7.4f, y0 + 2.6f, 12.2f, 0.95f, 0.95f, 0.95f);
-    boxC(-9.8f, y0 + 2.6f, 9.2f, -9.0f, y0 + 3.5f, 9.35f, 0.05f, 0.05f, 0.08f);
+    // ================= TICKET RECEPTION COUNTER (entrance hall only - the exit hall is left open) =================
+    if (ent) {
+    // The receptionist stands BEHIND the counter (x ~ -10.2), visitors queue in FRONT of it (x ~ -6.9).
+    // Counter top is at about 1.1 m for the scaled visitors.
+    boxC(-11.9f, y0, 6.6f, -11.0f, y0 + 2.2f, 13.4f, 0.55f, 0.38f, 0.24f);                 // back cabinet (behind staff)
+    boxC(-12.0f, y0 + 2.2f, 6.5f, -10.9f, y0 + 2.3f, 13.5f, 0.88f, 0.88f, 0.90f);
+    boxC(-9.3f, y0, 6.4f, -7.8f, y0 + 2.1f, 13.6f, 0.93f, 0.93f, 0.95f);                   // counter body
+    boxC(-7.86f, y0 + 0.30f, 6.4f, -7.78f, y0 + 0.95f, 13.6f, 0.10f, 0.35f, 0.65f);        // blue front stripe
+    boxC(-7.86f, y0, 6.4f, -7.78f, y0 + 0.30f, 13.6f, 0.20f, 0.20f, 0.24f);                // kick plate
+    boxC(-9.7f, y0 + 2.1f, 6.3f, -7.55f, y0 + 2.25f, 13.7f, 0.80f, 0.72f, 0.60f);          // wooden counter top
+    // computer monitor (small, at the far end of the counter, screen faces the receptionist)
+    boxC(-9.05f, y0 + 2.25f, 6.75f, -8.75f, y0 + 2.30f, 7.25f, 0.08f, 0.08f, 0.10f);
+    boxC(-8.97f, y0 + 2.30f, 6.95f, -8.87f, y0 + 2.55f, 7.05f, 0.08f, 0.08f, 0.10f);
+    boxC(-9.00f, y0 + 2.50f, 6.50f, -8.80f, y0 + 3.05f, 7.50f, 0.10f, 0.10f, 0.12f);
+    glBegin(GL_QUADS);
+    glColor3f(0.30f * k, 0.62f * k, 0.95f * k);
+    glVertex3f(-9.005f, y0 + 2.55f, 7.43f); glVertex3f(-9.005f, y0 + 2.55f, 6.57f);
+    glVertex3f(-9.005f, y0 + 3.00f, 6.57f); glVertex3f(-9.005f, y0 + 3.00f, 7.43f);
+    glEnd();
+    // ticket printer + little ticket stack on the counter
+    boxC(-9.35f, y0 + 2.25f, 9.35f, -8.75f, y0 + 2.58f, 10.05f, 0.85f, 0.85f, 0.88f);
+    boxC(-9.20f, y0 + 2.58f, 9.45f, -8.95f, y0 + 2.64f, 9.95f, 0.98f, 0.96f, 0.88f);
+    boxC(-8.55f, y0 + 2.25f, 11.2f, -8.15f, y0 + 2.31f, 11.6f, 0.98f, 0.96f, 0.88f);       // tickets lying on the counter
+    boxC(-8.50f, y0 + 2.31f, 11.25f, -8.20f, y0 + 2.34f, 11.55f, 0.95f, 0.55f, 0.15f);
+    // hanging white "TICKETS" sign above the counter (like a real ticket office)
     lobbyK = 1.1f;
-    boxC(-12.f, y0 + 4.6f, 7.5f, -11.8f, y0 + 5.9f, 12.f, 0.10f, 0.30f, 0.60f);
+    boxC(-9.64f, y0 + 9.25f, 7.35f, -9.58f, H, 7.41f, 0.25f, 0.25f, 0.28f);                // hanging rods
+    boxC(-9.64f, y0 + 9.25f, 11.59f, -9.58f, H, 11.65f, 0.25f, 0.25f, 0.28f);
+    boxC(-9.8f, y0 + 7.65f, 6.9f, -9.4f, y0 + 9.25f, 12.1f, 0.10f, 0.20f, 0.40f);          // dark rim
+    boxC(-9.8f, y0 + 7.80f, 7.05f, -9.36f, y0 + 9.10f, 11.95f, 0.98f, 0.98f, 0.98f);       // white board
     lobbyK = k;
-    strokeText(ent ? "TICKETS" : "SOUVENIRS", -11.75f, y0 + 4.95f, 9.75f, 0.0065f, 90.f, 1, 1, 1);
+    strokeText("TICKETS", -9.33f, y0 + 7.98f, 9.5f, 0.0068f, 90.f, 0.08f, 0.12f, 0.25f);
+    }
 
     // front wall (tank side) with arch opening, concrete portal and sign board
     float wc[3] = {0.84f * k, 0.87f * k, 0.90f * k};
@@ -1780,29 +2128,8 @@ static void drawLobby(int side) {
     glEnd();
     glDisable(GL_BLEND);
 
-    // the outside world seen through the doors
-    float ko = lerpf(0.30f, 1.f, day);
-    float hz[3] = {lerpf(0.10f, 0.78f, day), lerpf(0.14f, 0.90f, day), lerpf(0.30f, 1.00f, day)};
-    float tp[3] = {lerpf(0.01f, 0.25f, day), lerpf(0.02f, 0.50f, day), lerpf(0.08f, 0.95f, day)};
-    glBegin(GL_QUADS);
-    glColor3f(hz[0], hz[1], hz[2]); glVertex3f(-150, y0, L + 70); glVertex3f(150, y0, L + 70);
-    glColor3f(tp[0], tp[1], tp[2]); glVertex3f(150, y0 + 100, L + 70); glVertex3f(-150, y0 + 100, L + 70);
-    glColor3f(0.50f * ko, 0.52f * ko, 0.54f * ko);                                   // plaza
-    glVertex3f(-4.5f, y0 - 0.05f, L); glVertex3f(4.5f, y0 - 0.05f, L); glVertex3f(4.5f, y0 - 0.05f, L + 70); glVertex3f(-4.5f, y0 - 0.05f, L + 70);
-    glColor3f(0.20f * ko, 0.52f * ko, 0.22f * ko);                                   // lawns
-    glVertex3f(-150, y0 - 0.06f, L); glVertex3f(-4.5f, y0 - 0.06f, L); glVertex3f(-4.5f, y0 - 0.06f, L + 70); glVertex3f(-150, y0 - 0.06f, L + 70);
-    glVertex3f(4.5f, y0 - 0.06f, L); glVertex3f(150, y0 - 0.06f, L); glVertex3f(150, y0 - 0.06f, L + 70); glVertex3f(4.5f, y0 - 0.06f, L + 70);
-    glEnd();
-    flatTree(-9.f, L + 11.f, 5.f, ko); flatTree(9.5f, L + 14.f, 6.f, ko); flatTree(-16.f, L + 22.f, 7.f, ko); flatTree(15.f, L + 26.f, 6.f, ko);
-    for (int i = 0; i < 3; i++) {                                                       // street lamps (glow at night)
-        float lz = L + 6.f + i * 9.f;
-        for (int sd = -1; sd <= 1; sd += 2) {
-            glColor3f(0.25f, 0.25f, 0.28f);
-            glPushMatrix(); glTranslatef(sd * 5.5f, y0, lz); glRotatef(-90, 1, 0, 0); gluCylinder(quad, 0.1f, 0.08f, 5.f, 6, 1); glPopMatrix();
-            glColor3f(1.f, 0.92f, 0.65f);
-            glPushMatrix(); glTranslatef(sd * 5.5f, y0 + 5.1f, lz); glutSolidSphere(0.25f, 8, 6); glPopMatrix();
-        }
-    }
+    // the outside world seen through the doors (buildings, road, moving cars)
+    drawOutside(L);
 
     // queue posts and ropes (entrance only) - waist-high for the scaled visitors
     if (ent) {
@@ -2014,7 +2341,7 @@ static void drawJellies() {
     for (int j = 0; j < 16; j++) {
         int type = j % 3;
         const float* c = JC[type];
-        float ph = j * 1.9f, R = (type == 1 ? 1.5f : (type == 2 ? 1.0f : 1.2f)) + (j % 4) * 0.28f;
+        float ph = j * 1.9f, R = ((type == 1 ? 1.5f : (type == 2 ? 1.0f : 1.2f)) + (j % 4) * 0.28f) * JELLY_K;
         float pulse = sinf(simT * (type == 1 ? 1.4f : 2.0f) + ph);
         V3 p(-40.f + fmodf(j * 13.7f, 80.f) + sinf(simT * 0.1f + ph) * 6.f,
              6.f + (j % 6) * 3.6f + sinf(simT * 0.25f + ph) * 3.f + pulse * 0.4f,
@@ -2120,9 +2447,18 @@ struct Person {
     float h = 1.75f, hs = 1.f, x = 0, z = 0, hd = 90.f, ph = 0, speed = 1.1f, lane = 0, tmr = 0;
     float stopZ = 0, stopT = 10, glassX = 5, pitch = 0, amt = 0, photoAmt = 0, lookPh = 0, flashPer = 6.f;
     bool stopYes = false, stopDone = true, stopPhoto = false;
+    int  ticket = 0;                 // 1 = holds a paper ticket in the right hand
+    int  buyer = 0;                  // 1 = ticket buyer: queue -> counter -> tunnel -> exit -> back to the queue
+    bool recep = false;              // entrance receptionist (reacts when somebody is buying)
+    int  roam = 0, dirZ = -1;        // 1 = moves along the glass, stops, looks / takes photos, moves on
+    float hd0 = 0, bx = 0, blockT = 0, rz = 0;
+    int  beard = 0;                  // 1 = short beard (men)
+    bool longHair = false, cardigan = false;   // receptionist / women styling
     float shirt[3], pants[3], skin[3], hair[3], extra[3], shoe[3];
 };
 static std::vector<Person> people;
+static std::vector<int> ticketQ;     // people queuing at the ticket counter (front = being served)
+static bool deskBusy = false;
 
 static const float SKINP[5][3] = {{0.96f, 0.80f, 0.68f}, {0.88f, 0.68f, 0.52f}, {0.76f, 0.55f, 0.40f}, {0.55f, 0.38f, 0.27f}, {0.38f, 0.26f, 0.19f}};
 static const float HAIRP[6][3] = {{0.05f, 0.04f, 0.04f}, {0.22f, 0.13f, 0.07f}, {0.40f, 0.26f, 0.13f}, {0.85f, 0.70f, 0.35f}, {0.65f, 0.65f, 0.65f}, {0.60f, 0.20f, 0.10f}};
@@ -2161,7 +2497,7 @@ static void planStop(Person& p) {
     p.stopZ = lerpf(-26.f, 26.f, hrand(g, c * 7 + 2)) + p.member * 2.0f;
     p.stopT = lerpf(8.f, 26.f, hrand(g, c * 7 + 3));
     p.side = hrand(g, c * 7 + 4) > 0.5f ? 1 : -1;
-    p.stopPhoto = hrand(g, c * 7 + 5) > 0.45f;
+    p.stopPhoto = false;                                    // walkers just look; only the 3 photographers shoot
     p.pose = (int)(hrand(g, c * 7 + 6) * 3.f) % 3;
     p.glassX = p.side * (TUNNEL_R - 1.7f - (p.member % 3) * 1.0f);
     if (p.stopPhoto) p.cam = (p.kind < 2 && hrand(g, c * 7 + 8) > 0.5f) ? 2 : 1;
@@ -2171,9 +2507,37 @@ static void planStop(Person& p) {
 static const float PEOPLE_ZEND = TANK_Z + LOBBY_L + 6.f;
 
 static void addFixed(Person p, float x, float z, float hd, int behavior, int pose, float pitch = 0.f) {
-    p.x = x; p.z = z; p.hd = hd; p.behavior = behavior; p.pose = pose; p.pitch = pitch; p.stopDone = true;
+    p.x = x; p.z = z; p.hd = hd; p.hd0 = hd; p.bx = x; p.behavior = behavior; p.pose = pose; p.pitch = pitch; p.stopDone = true;
     if (behavior == 2) p.cam = (p.kind < 2) ? ((rand() % 2) ? 2 : 1) : 1;
     people.push_back(p);
+}
+
+// place a person using the hall's LOCAL coordinates (side +1 = entrance hall, -1 = exit hall, which is the same hall turned 180 deg)
+static void addLobbyPerson(Person p, int side, float lx, float lz, float hdLocal, int behavior, int pose) {
+    if (side > 0) addFixed(p, lx, TANK_Z + lz, hdLocal, behavior, pose);
+    else addFixed(p, -lx, -(TANK_Z + lz), hdLocal + 180.f, behavior, pose);
+}
+
+// friendly young woman in a blue cardigan with long brown hair (the reference picture)
+static Person makeReceptionist(bool ticketDesk) {
+    Person p = makePerson(1);
+    p.h = 1.66f; p.style = 1; p.acc = 0; p.longHair = true; p.cardigan = true;
+    cp3(p.skin, SKINP[1]);
+    p.hair[0] = 0.32f; p.hair[1] = 0.18f; p.hair[2] = 0.09f;
+    p.shirt[0] = 0.97f; p.shirt[1] = 0.93f; p.shirt[2] = 0.85f;                                  // cream top
+    if (ticketDesk) { p.extra[0] = 0.40f; p.extra[1] = 0.58f; p.extra[2] = 0.82f; }               // blue cardigan
+    else            { p.extra[0] = 0.18f; p.extra[1] = 0.58f; p.extra[2] = 0.58f; }               // teal cardigan (souvenirs)
+    cp3(p.pants, PANTP[0]); p.shoe[0] = p.shoe[1] = p.shoe[2] = 0.08f;
+    return p;
+}
+
+// a ticket buyer in plain, decent clothes (men: short sleeves + long trousers)
+static Person makeBuyer(int kind, int i) {
+    Person p = makePerson(kind);
+    if (kind == 0)      { p.style = 0; p.acc = (i == 4) ? 1 : 0; p.beard = (i == 2 || i == 5) ? 1 : 0; }
+    else if (kind == 1) { p.style = 1; p.acc = (i % 2) ? 3 : 0; p.longHair = (i % 2) == 1; }
+    else                { p.style = 0; p.acc = 1; }
+    return p;
 }
 
 static void initPeople() {
@@ -2188,13 +2552,14 @@ static void initPeople() {
         float x = side * (kid ? TUNNEL_R - 0.95f : TUNNEL_R - 1.35f - frand(0.f, 1.8f));
         float z = -29.f + j * 6.5f + (side > 0 ? 0.f : 3.f) + frand(-1.f, 1.f);
         addFixed(p, x, z, (side > 0 ? 0.f : 180.f) + frand(-20.f, 20.f), 1, kid ? ((rand() % 10) < 6 ? 1 : 2) : rand() % 3);
+        { Person& q = people.back(); q.roam = 1; q.speed = frand(0.85f, 1.05f) * PS; q.tmr = frand(1.f, 9.f); q.dirZ = (i % 4 == 0) ? -1 : 1; }
         used.push_back(V3(x, 0, z));
     }
     // photographers
-    for (int i = 0; i < 8; i++) {
-        int side = (i % 2) ? 1 : -1, j = i / 2;
-        Person p = makePerson(KINDS[rand() % 6 + (rand() % 2) * 4 % 10]);
-        float x = side * (TUNNEL_R - 1.15f), z = -24.f + j * 14.f + (side > 0 ? 0.f : 6.f) + frand(-2.f, 2.f);
+    for (int i = 0; i < 3; i++) {                                 // only three visitors take pictures
+        int side = (i % 2) ? 1 : -1, j = i;
+        Person p = makePerson(KINDS[rand() % 6]);
+        float x = side * (TUNNEL_R - 1.15f), z = -20.f + j * 18.f + frand(-2.f, 2.f);
         for (int tries = 0; tries < 8; tries++) {
             bool bad = false;
             for (size_t u = 0; u < used.size(); u++) if (fabsf(used[u].x - x) < 2.2f && fabsf(used[u].z - z) < 2.0f) bad = true;
@@ -2203,26 +2568,50 @@ static void initPeople() {
         }
         used.push_back(V3(x, 0, z));
         addFixed(p, x, z, (side > 0 ? 0.f : 180.f) + frand(-12.f, 12.f), 2, 0, 5.f);
+        { Person& q = people.back(); q.roam = 1; q.speed = frand(0.9f, 1.05f) * PS; q.tmr = frand(3.f, 8.f); q.dirZ = (i % 2) ? -1 : 1; q.cycle = 0; q.cam = (i == 0) ? 2 : 1; q.flashPer = frand(3.2f, 4.6f); q.kind = q.kind < 2 ? q.kind : 0; }
     }
     // people near the middle looking up at the sharks and rays
     for (int i = 0; i < 3; i++) {
         Person p = makePerson(KINDS[rand() % 10]);
         addFixed(p, (i % 2 ? 1 : -1) * frand(3.6f, 4.6f), frand(-25.f, 25.f), frand(0.f, 360.f), 1, rand() % 3, 32.f);
     }
-    // entrance queue
-    for (int i = 0; i < 4; i++) addFixed(makePerson(KINDS[rand() % 10]), frand(-0.5f, 0.5f), TANK_Z + 5.0f + i * 2.3f, 90.f, 1, 0);
     // staff / greeters (navy uniform)
     for (int i = 0; i < 4; i++) {
         Person p = makePerson(i % 2 ? 1 : 0);
         p.shirt[0] = 0.08f; p.shirt[1] = 0.20f; p.shirt[2] = 0.45f; p.pants[0] = 0.08f; p.pants[1] = 0.10f; p.pants[2] = 0.18f; p.style = 1; p.acc = 0;
         if (p.kind == 1) p.style = 1;
-        if (i == 0) addFixed(p, -6.6f, TANK_Z + 9.75f, 0.f, 3, 0);                       // greeter by the ticket desk
-        else if (i == 1) addFixed(p, 6.6f, -(TANK_Z + 9.75f), 180.f, 3, 0);               // souvenir desk staff
-        else if (i == 2) addFixed(p, 5.2f, TANK_Z + LOBBY_L - 2.f, 90.f, 3, 0);          // door staff, entrance
+        if (i < 2) continue;                                                                // desk staff are added as receptionists below
+        if (i == 2) addFixed(p, 5.2f, TANK_Z + LOBBY_L - 2.f, 90.f, 3, 0);          // door staff, entrance
         else addFixed(p, -5.2f, -(TANK_Z + LOBBY_L - 2.f), 270.f, 3, 0);                  // door staff, exit
     }
+    // ---- RECEPTIONISTS (behind the ticket counter / souvenir counter) ----
+    for (int sd = 1; sd >= 1; sd -= 2) {          // only the ticket counter (entrance) has a receptionist
+        Person r = makeReceptionist(sd > 0);
+        addLobbyPerson(r, sd, -10.2f, 8.6f, 340.f, 3, 6);           // faces the queue, open-palm welcome gesture
+        if (sd > 0) people.back().recep = true;
+    }
+    // ---- TICKET BUYERS: they live a loop  queue -> buy -> walk into the tunnel -> explore -> exit -> queue again ----
+    {
+        static const int BK[8] = {0, 1, 0, 1, 0, 0, 1, 2};
+        for (int i = 0; i < 8; i++) {
+            Person p = makeBuyer(BK[i], i);
+            p.behavior = 0; p.buyer = 1; p.group = 30 + i; p.member = 0;
+            p.speed = frand(1.0f, 1.2f) * PS; p.lane = frand(-2.f, 2.f); p.cycle = 0;
+            planStop(p);
+            int idx = (int)people.size();
+            if (i < 4) {                                   // one is being served, three wait behind him
+                p.state = (i == 0) ? 12 : 10; p.x = -6.9f; p.z = TANK_Z + 10.f + 1.45f * i; p.hd = 150.f; p.tmr = 1.0f; ticketQ.push_back(idx);
+            } else if (i == 4) {                           // just arriving through the entrance doors
+                p.state = 10; p.x = 1.5f; p.z = TANK_Z + LOBBY_L + 4.f; p.hd = 90.f; ticketQ.push_back(idx);
+            } else {                                       // already have their ticket and are walking to the tunnel
+                p.state = 0; p.ticket = 1; p.x = p.lane; p.hd = 90.f;
+                p.z = (i == 5) ? TANK_Z + 7.f : (i == 6) ? TANK_Z + 1.5f : 28.f;
+                if (p.z <= p.stopZ) p.stopDone = true;
+            }
+            people.push_back(p);
+        }
+    }
     // chatting pairs in the halls (spaced for the larger bodies)
-    addFixed(makePerson(0), -9.0f, TANK_Z + 15.f, 0.f, 1, 2);   addFixed(makePerson(1), -6.8f, TANK_Z + 15.f, 180.f, 1, 0);
     addFixed(makePerson(1), 3.0f, -(TANK_Z + 9.f), 0.f, 1, 0);   addFixed(makePerson(0), 5.2f, -(TANK_Z + 9.f), 180.f, 1, 2);
     addFixed(makePerson(2), 7.0f, -(TANK_Z + 11.f), 150.f, 1, 1);
 
@@ -2248,6 +2637,12 @@ static void initPeople() {
 }
 
 static void respawnPerson(Person& p) {
+    if (p.buyer) {                                     // back to the entrance doors -> join the ticket queue again
+        p.z = TANK_Z + LOBBY_L + 4.f; p.x = frand(-1.5f, 1.5f); p.hd = 90.f; p.state = 10; p.ticket = 0; p.cycle++;
+        planStop(p);
+        ticketQ.push_back((int)(&p - &people[0]));
+        return;
+    }
     p.z = PEOPLE_ZEND + p.member * 2.0f; p.x = p.lane; p.hd = 90.f; p.state = 0; p.cycle++;
     planStop(p);
 }
@@ -2256,7 +2651,58 @@ static void updatePeople(float dt) {
     for (size_t i = 0; i < people.size(); i++) {
         Person& p = people[i];
         bool moving = false; float mv = 0.f;
-        if (p.behavior == 0) {
+        if (p.behavior == 0 && p.buyer && (p.state == 10 || p.state == 12)) {
+            // ---- ticket queue: walk to my place in the line, wait, get served, take the ticket ----
+            int k = -1;
+            for (size_t q = 0; q < ticketQ.size(); q++) if (ticketQ[q] == (int)i) k = (int)q;
+            if (k < 0) { k = (int)ticketQ.size(); ticketQ.push_back((int)i); }
+            float tx = -6.9f, tz = TANK_Z + 10.f + 1.45f * (float)(k < 5 ? k : 5);
+            float dx = tx - p.x, dz = tz - p.z, d = sqrtf(dx * dx + dz * dz);
+            if (p.state == 10) {
+                p.ticket = 0;
+                if (d > 0.12f) {
+                    float want = atan2f(-dz, dx) * 180.f / PI_F;
+                    turnTo(p.hd, want, 320.f, dt);
+                    if (fabsf(angDiff(p.hd, want)) < 50.f) { float st = fminf(d, p.speed * dt); p.x += dx / d * st; p.z += dz / d * st; mv = p.speed; moving = true; }
+                } else {
+                    turnTo(p.hd, 150.f, 300.f, dt);
+                    if (k == 0) { p.state = 12; p.tmr = 0.f; }
+                }
+            } else {
+                turnTo(p.hd, 157.f, 300.f, dt);
+                p.tmr += dt;
+                p.ticket = (p.tmr > 2.8f) ? 1 : 0;            // receptionist hands over the ticket
+                if (p.tmr > 5.2f) { if (!ticketQ.empty()) ticketQ.erase(ticketQ.begin()); p.state = 0; }   // leaves towards the tunnel
+            }
+        }
+        else if ((p.behavior == 1 || p.behavior == 2) && p.roam) {
+            // ---- visitors in the tunnel: stand and look / take photos, then walk on along the glass ----
+            if (p.state == 0) {
+                turnTo(p.hd, p.hd0, 200.f, dt);
+                p.tmr -= dt;
+                if (p.tmr <= 0.f) {
+                    p.state = 1; p.rz = frand(5.f, 11.f); p.blockT = 0.f;
+                    if (p.z < -27.f) p.dirZ = 1; else if (p.z > 27.f) p.dirZ = -1;
+                }
+            } else {
+                float want = p.dirZ < 0 ? 90.f : 270.f;
+                turnTo(p.hd, want, 260.f, dt);
+                if (fabsf(angDiff(p.hd, want)) < 30.f) {
+                    bool blocked = false;
+                    for (size_t j = 0; j < people.size(); j++) {
+                        if (j == i) continue;
+                        float ddx = fabsf(people[j].x - p.x), ddz = (people[j].z - p.z) * (float)p.dirZ;
+                        if (ddx < 1.4f && ddz > 0.f && ddz < 2.0f) { blocked = true; break; }
+                    }
+                    if (!blocked) { float st = p.speed * dt; p.z += p.dirZ * st; p.rz -= st; mv = p.speed; moving = true; p.blockT = 0.f; }
+                    else { p.blockT += dt; if (p.blockT > 2.5f) { p.state = 0; p.tmr = frand(2.f, 5.f); } }
+                    if (p.z < -28.f) p.dirZ = 1;
+                    if (p.z > 28.f) p.dirZ = -1;
+                }
+                if (p.rz <= 0.f && p.state == 1) { p.state = 0; p.tmr = frand(4.f, 9.f); p.cycle++; }   // next stop: photo and look alternate
+            }
+        }
+        else if (p.behavior == 0) {
             float face = p.side > 0 ? 0.f : 180.f;
             switch (p.state) {
             case 0: {
@@ -2265,6 +2711,7 @@ static void updatePeople(float dt) {
                 float tx = lerpf(p.lane, clampf(p.lane, -2.2f, 2.2f), w);
                 p.x += clampf(tx - p.x, -1.5f * dt, 1.5f * dt);
                 if (fabsf(angDiff(p.hd, 90.f)) < 40.f) { mv = p.speed; p.z -= mv * dt; moving = true; }
+                if (p.ticket && p.z < TANK_Z - 3.f) p.ticket = 0;                       // ticket checked at the tunnel gate
                 if (!p.stopDone && p.stopYes && p.z <= p.stopZ) p.state = 1;
                 if (p.z < -PEOPLE_ZEND) respawnPerson(p);
             } break;
@@ -2291,9 +2738,12 @@ static void updatePeople(float dt) {
         }
         p.amt += ((moving ? 1.f : 0.f) - p.amt) * clampf(dt * 6.f, 0.f, 1.f);
         if (moving) p.ph += (mv / (1.4f * (p.h / 1.75f) * PS)) * 2.f * PI_F * dt;   // stride length scales with PS
-        bool photo = p.behavior == 2 || (p.behavior == 0 && p.state == 2 && p.stopPhoto);
+        bool photo = (p.behavior == 2 && !(p.roam && (p.state == 1 || (p.cycle & 1)))) || (p.behavior == 0 && p.state == 2 && p.stopPhoto);
         p.photoAmt += ((photo ? 1.f : 0.f) - p.photoAmt) * clampf(dt * 3.f, 0.f, 1.f);
     }
+    deskBusy = false;                                           // receptionist: busy gesture when somebody is being served
+    for (size_t i = 0; i < people.size(); i++) if (people[i].buyer && people[i].state == 12) deskBusy = true;
+    for (size_t i = 0; i < people.size(); i++) if (people[i].recep) people[i].pose = deskBusy ? 6 : 7;
 }
 
 static void limb(float r0, float r1, float len) { glPushMatrix(); glRotatef(90, 1, 0, 0); gluCylinder(quad, r0, r1, len, 8, 1); glPopMatrix(); }
@@ -2306,9 +2756,10 @@ static void drawPerson(const Person& p) {
     const bool dress = female && p.style == 0, shorts = p.style == 2, longSl = (p.kind == 0 && p.style == 1);
     const float hs = p.hs, s = p.h / (1.55f + 0.215f * hs);
     const float amt = p.amt, pa = p.photoAmt;
-    const float shW = female ? 0.175f : 0.20f, hipW = 0.09f;
+    const float shW = female ? 0.175f : 0.21f, hipW = 0.09f;
+    const float* topC = p.cardigan ? p.extra : p.shirt;     // colour of the sleeves / shoulders
     float bob = amt * 0.022f * fabsf(sinf(p.ph));
-    bool watching = (p.behavior == 1 || p.state == 2);
+    bool watching = (p.behavior == 1 || p.state == 2 || (p.roam && p.state == 0)) && p.amt < 0.35f && pa < 0.5f;
     if (watching && child && p.pose == 1) bob += 0.03f * (0.5f + 0.5f * sinf(t * 5.f + p.lookPh));   // excited kid hops
     float floorY = (fabsf(p.z) > TANK_Z + LOBBY_L) ? TUNNEL_Y - 0.03f : TUNNEL_Y + 0.01f;
 
@@ -2346,7 +2797,27 @@ static void drawPerson(const Person& p) {
     glTranslatef(0, 0.95f, 0); glRotatef(-90, 1, 0, 0); glScalef(0.75f, 1.f, 1.f);
     gluCylinder(quad, female ? 0.12f : 0.13f, female ? 0.145f : 0.165f, 0.50f, 10, 1);
     glPopMatrix();
+    if (p.cardigan) {                                           // open cardigan over a cream top
+        col3(p.extra);
+        glPushMatrix(); glTranslatef(0, 0.93f, 0); glRotatef(-90, 1, 0, 0); glScalef(0.75f, 1.f, 1.f);
+        gluCylinder(quad, 0.132f, 0.158f, 0.52f, 10, 1); glPopMatrix();
+        col3(p.shirt);
+        glPushMatrix(); glTranslatef(0.113f, 1.22f, 0); glScalef(0.010f, 0.44f, 0.075f); glutSolidCube(1.0); glPopMatrix();
+    }
+    if (!female && !shorts) {                                   // belt + buckle
+        glColor3f(0.20f, 0.12f, 0.07f);
+        glPushMatrix(); glTranslatef(0, 0.955f, 0); glRotatef(-90, 1, 0, 0); glScalef(0.75f, 1.f, 1.f);
+        gluCylinder(quad, 0.138f, 0.140f, 0.045f, 10, 1); glPopMatrix();
+        glColor3f(0.85f, 0.72f, 0.25f);
+        glPushMatrix(); glTranslatef(0.107f, 0.978f, 0); glScalef(0.010f, 0.034f, 0.032f); glutSolidCube(1.0); glPopMatrix();
+    }
+    col3(topC);
     for (int sd = -1; sd <= 1; sd += 2) { glPushMatrix(); glTranslatef(0, 1.43f, sd * shW); ball(0.058f); glPopMatrix(); }
+    if (!female) {                                              // shirt collar
+        col3(p.shirt, 0.80f);
+        glPushMatrix(); glTranslatef(0, 1.40f, 0); glRotatef(-90, 1, 0, 0); glScalef(0.9f, 1.f, 1.f);
+        gluCylinder(quad, 0.070f, 0.056f, 0.075f, 10, 1); glPopMatrix();
+    }
     col3(p.skin);
     glPushMatrix(); glTranslatef(0, 1.44f, 0); glRotatef(-90, 1, 0, 0); gluCylinder(quad, 0.045f, 0.040f, 0.12f, 8, 1); glPopMatrix();
 
@@ -2355,30 +2826,55 @@ static void drawPerson(const Person& p) {
         float legA = p.ph + (sd > 0 ? 0.f : PI_F);
         float swW = -26.f * amt * sinf(legA), elW = 10.f + 14.f * amt;
         float swP = 3.f + 2.f * sinf(t * 0.7f + p.lookPh + sd), elP = 8.f;
-        int pp = watching ? p.pose : 0;
-        if (pp == 1 && sd > 0) { swP = 80.f + 5.f * sinf(t * 1.3f + p.lookPh); elP = 6.f; }
-        if (pp == 2 && sd > 0) { swP = 42.f; elP = 118.f; }
-        if (pp == 2 && sd < 0) { swP = 20.f; elP = 45.f; }
-        float sw = lerpf(swP, swW, amt), el = lerpf(elP, elW, amt);
-        sw = lerpf(sw, 74.f, pa); el = lerpf(el, 86.f, pa);
+        int pp = (watching || p.behavior == 3) ? p.pose : 0;
+        if (p.buyer && p.state == 12) pp = 4;                                  // paying / taking the ticket
+        else if (p.buyer && p.ticket && p.state == 0) pp = 5;                  // walking off with the ticket held up
+        if (pp == 7) { swP = 4.f; elP = 88.f; }                                // receptionist idle: both hands on the counter
+        const float aw = (pp >= 4 && pp <= 5 && sd > 0) ? amt * 0.15f : amt;   // ticket hand stays up while walking
+        if (pp == 1 && sd > 0) { swP = 24.f + 4.f * sinf(t * 1.1f + p.lookPh); elP = 30.f + 5.f * sinf(t * 0.9f + p.lookPh); }   // relaxed, small pointing gesture at waist height
+        if (pp == 2 && sd > 0) { swP = 20.f; elP = 92.f; }                                                                    // hand resting in front of the stomach
+        if (pp == 2 && sd < 0) { swP = 12.f; elP = 55.f; }                                                                    // other hand supports it
+        if (pp == 4 && sd > 0) { swP = 58.f + 3.f * sinf(t * 1.1f + p.lookPh); elP = 50.f; }              // holds ticket out to the receptionist
+        if (pp == 5 && sd > 0) { swP = 44.f; elP = 72.f + 3.f * sinf(t * 0.8f + p.lookPh); }              // ticket held up at chest height
+        if (pp == 6 && sd > 0) { swP = 52.f + 4.f * sinf(t * 0.9f + p.lookPh); elP = 48.f + 6.f * sinf(t * 1.3f + p.lookPh); }  // open-palm welcome
+        if (pp == 6 && sd < 0) { swP = 4.f; elP = 90.f; }                                                  // other hand rests on the counter
+        float sw = lerpf(swP, swW, aw), el = lerpf(elP, elW, aw);
+        sw = lerpf(sw, 70.f, pa); el = lerpf(el, 90.f, pa);                    // both hands come together in front of the face
         glPushMatrix();
         glTranslatef(0, 1.42f, sd * shW);
-        glRotatef(sd * 18.f * pa, 0, 1, 0);
+        glRotatef(sd * 26.f * pa, 0, 1, 0);
         glRotatef(sw, 0, 0, 1);
-        col3(p.shirt); limb(0.047f, 0.038f, 0.29f);
+        col3(topC); limb(0.047f, 0.038f, 0.29f);
         glTranslatef(0, -0.29f, 0);
         ball(0.040f);
         glRotatef(el, 0, 0, 1);
-        col3(longSl ? p.shirt : p.skin); limb(0.038f, 0.031f, 0.27f);
+        col3((longSl || p.cardigan) ? topC : p.skin); limb(0.038f, 0.031f, 0.27f);
         glTranslatef(0, -0.27f, 0);
         col3(p.skin); ball(0.040f);
+        if (pp == 6 && sd > 0) {                                  // flat open palm + thumb
+            glPushMatrix(); glTranslatef(0.035f, 0.010f, 0); glScalef(0.050f, 0.012f, 0.040f); ball(1.f); glPopMatrix();
+            glPushMatrix(); glTranslatef(0.020f, 0.018f, 0.030f); glScalef(0.028f, 0.010f, 0.010f); ball(1.f); glPopMatrix();
+        }
+        if (p.ticket && sd > 0) {                                 // paper ticket between the fingers
+            glRotatef(-(sw + el), 0, 0, 1);                       // back to body axes
+            glTranslatef(0.050f, 0.040f, 0.f);
+            glRotatef(35.f, 0, 1, 0);
+            glColor3f(0.98f, 0.96f, 0.88f);
+            glPushMatrix(); glScalef(0.008f, 0.100f, 0.062f); glutSolidCube(1.0); glPopMatrix();
+            glColor3f(0.95f, 0.55f, 0.15f);                        // coloured stub with perforation
+            glPushMatrix(); glTranslatef(0.0045f, 0.034f, 0.f); glScalef(0.008f, 0.026f, 0.062f); glutSolidCube(1.0); glPopMatrix();
+            glColor3f(0.15f, 0.20f, 0.35f);                        // printed text lines
+            glPushMatrix(); glTranslatef(0.0045f, -0.008f, 0.f); glScalef(0.008f, 0.008f, 0.044f); glutSolidCube(1.0); glPopMatrix();
+            glPushMatrix(); glTranslatef(0.0045f, -0.026f, 0.f); glScalef(0.008f, 0.008f, 0.032f); glutSolidCube(1.0); glPopMatrix();
+        }
         glPopMatrix();
     }
 
     // head
     float headY = 1.55f + 0.10f * hs;
     float yawL, pitL = p.pitch;
-    if (watching) { yawL = 28.f * sinf(t * 0.35f + p.lookPh); pitL += 8.f + 10.f * sinf(t * 0.27f + p.lookPh * 1.7f); }
+    if (p.ticket || p.pose >= 6 || (p.buyer && (p.state == 10 || p.state == 12))) { yawL = 5.f * sinf(t * 0.5f + p.lookPh); pitL += 4.f; }
+    else if (watching) { yawL = 28.f * sinf(t * 0.35f + p.lookPh); pitL += 8.f + 10.f * sinf(t * 0.27f + p.lookPh * 1.7f); }
     else if (p.behavior == 2 || pa > 0.5f) { yawL = 4.f * sinf(t * 0.9f + p.lookPh); pitL += 6.f; }
     else yawL = 10.f * sinf(t * 0.5f + p.lookPh);
     glPushMatrix();
@@ -2389,15 +2885,35 @@ static void drawPerson(const Person& p) {
     glPushMatrix(); glScalef(0.95f, 1.1f, 0.9f); glutSolidSphere(0.105f, 10, 8); glPopMatrix();
     col3(p.skin, 0.93f);
     glPushMatrix(); glTranslatef(0.103f, -0.005f, 0); ball(0.019f); glPopMatrix();
-    for (int sd = -1; sd <= 1; sd += 2) {
-        glColor3f(0.04f, 0.03f, 0.03f);
-        glPushMatrix(); glTranslatef(0.093f, 0.022f, sd * 0.042f); ball(0.0125f); glPopMatrix();
+    if (!female && !child) {                                   // stronger male jaw / chin
+        col3(p.skin);
+        glPushMatrix(); glTranslatef(0.022f, -0.062f, 0); glScalef(0.95f, 0.80f, 0.95f); ball(0.075f); glPopMatrix();
     }
-    glColor3f(0.65f, 0.22f, 0.25f);
-    glPushMatrix(); glTranslatef(0.097f, -0.042f, 0); glScalef(0.3f, 0.35f, 1.3f); ball(0.022f); glPopMatrix();
+    col3(p.skin, 0.95f);                                       // ears
+    for (int sd = -1; sd <= 1; sd += 2) { glPushMatrix(); glTranslatef(0, 0.0f, sd * 0.098f); glScalef(0.55f, 1.f, 0.35f); ball(0.026f); glPopMatrix(); }
+    for (int sd = -1; sd <= 1; sd += 2) {
+        glColor3f(0.96f, 0.96f, 0.94f);                        // eye whites
+        glPushMatrix(); glTranslatef(0.089f, 0.022f, sd * 0.042f); glScalef(0.5f, 0.9f, 1.3f); ball(0.017f); glPopMatrix();
+        glColor3f(0.10f, 0.06f, 0.04f);                        // pupils
+        glPushMatrix(); glTranslatef(0.096f, 0.022f, sd * 0.042f); ball(0.0095f); glPopMatrix();
+        col3(p.hair, 0.80f);                                   // eyebrows (thicker on men)
+        glPushMatrix(); glTranslatef(0.082f, 0.052f, sd * 0.042f); glScalef(0.012f, female ? 0.006f : 0.010f, 0.048f); glutSolidCube(1.0); glPopMatrix();
+    }
+    glColor3f(0.58f, 0.20f, 0.22f);                            // gentle smile
+    for (int q = -2; q <= 2; q++) {
+        glPushMatrix(); glTranslatef(0.0925f - 0.0008f * q * q, -0.046f + 0.0030f * q * q, q * 0.0135f); ball(0.0058f); glPopMatrix();
+    }
+    if (p.beard) {                                             // short, neatly trimmed beard
+        col3(p.hair, 0.9f);
+        glPushMatrix(); glTranslatef(0.012f, -0.088f, 0); glScalef(1.f, 0.42f, 0.98f); glutSolidSphere(0.101f, 10, 8); glPopMatrix();
+    }
     col3(p.hair);
     glPushMatrix(); glTranslatef(-0.02f, 0.045f, 0); glScalef(1.f, 0.98f, 1.f); glutSolidSphere(0.108f, 10, 8); glPopMatrix();
-    if (female) { glPushMatrix(); glTranslatef(-0.065f, -0.10f, 0); glScalef(0.055f, child ? 0.11f : 0.16f, 0.095f); ball(1.f); glPopMatrix(); }
+    if (female && p.longHair) {                                // long hair falling over the back and shoulders
+        glPushMatrix(); glTranslatef(-0.070f, -0.17f, 0); glScalef(0.065f, 0.26f, 0.115f); ball(1.f); glPopMatrix();
+        for (int sd = -1; sd <= 1; sd += 2) { glPushMatrix(); glTranslatef(-0.015f, -0.14f, sd * 0.100f); glScalef(0.04f, 0.17f, 0.035f); ball(1.f); glPopMatrix(); }
+    }
+    else if (female) { glPushMatrix(); glTranslatef(-0.065f, -0.10f, 0); glScalef(0.055f, child ? 0.11f : 0.16f, 0.095f); ball(1.f); glPopMatrix(); }
     if (p.acc == 2 && !female) {
         col3(p.extra);
         glPushMatrix(); glTranslatef(-0.01f, 0.07f, 0); glScalef(1.f, 0.55f, 1.f); glutSolidSphere(0.113f, 10, 8); glPopMatrix();
@@ -2409,24 +2925,42 @@ static void drawPerson(const Person& p) {
     if (p.acc == 1) { col3(p.extra); glPushMatrix(); glTranslatef(-0.13f, 1.22f, 0); glScalef(0.12f, 0.30f, 0.22f); glutSolidCube(1.0); glPopMatrix(); }
     if (p.acc == 3) { col3(p.extra); glPushMatrix(); glTranslatef(0.02f, 0.92f, -0.25f); glScalef(0.08f, 0.18f, 0.20f); glutSolidCube(1.0); glPopMatrix(); }
 
-    // camera / phone held up in front of the face + flash
+    // camera / phone held in both hands in front of the face + flash
     if (pa > 0.5f && p.cam) {
-        if (p.cam == 2) {
-            glColor3f(0.08f, 0.08f, 0.09f);
-            glPushMatrix(); glTranslatef(0.34f, 1.60f, 0); glScalef(0.08f, 0.08f, 0.15f); glutSolidCube(1.0); glPopMatrix();
-            glPushMatrix(); glTranslatef(0.38f, 1.60f, 0); glRotatef(90, 0, 1, 0); gluCylinder(quad, 0.03f, 0.035f, 0.09f, 8, 1); glPopMatrix();
-        } else {
-            glColor3f(0.05f, 0.05f, 0.07f);
-            glPushMatrix(); glTranslatef(0.33f, 1.60f, 0); glScalef(0.012f, 0.14f, 0.07f); glutSolidCube(1.0); glPopMatrix();
+        const float cx = 0.33f, cy = 1.575f;
+        if (p.cam == 2) {                                         // DSLR: body, grip, lens, flash unit
+            glColor3f(0.07f, 0.07f, 0.08f);
+            glPushMatrix(); glTranslatef(cx, cy, 0); glScalef(0.09f, 0.065f, 0.17f); glutSolidCube(1.0); glPopMatrix();
+            glPushMatrix(); glTranslatef(cx - 0.01f, cy + 0.045f, 0); glScalef(0.05f, 0.03f, 0.05f); glutSolidCube(1.0); glPopMatrix();   // prism
+            glColor3f(0.85f, 0.85f, 0.88f);
+            glPushMatrix(); glTranslatef(cx + 0.03f, cy + 0.058f, 0.05f); glScalef(0.03f, 0.018f, 0.045f); glutSolidCube(1.0); glPopMatrix(); // flash
+            glColor3f(0.10f, 0.10f, 0.11f);
+            glPushMatrix(); glTranslatef(cx + 0.045f, cy, 0); glRotatef(90, 0, 1, 0); gluCylinder(quad, 0.036f, 0.044f, 0.10f, 12, 1); glPopMatrix();
+            glColor3f(0.75f, 0.76f, 0.80f);
+            glPushMatrix(); glTranslatef(cx + 0.105f, cy, 0); glRotatef(90, 0, 1, 0); gluCylinder(quad, 0.046f, 0.046f, 0.012f, 12, 1); glPopMatrix();
+            glColor3f(0.15f, 0.25f, 0.45f);
+            glPushMatrix(); glTranslatef(cx + 0.150f, cy, 0); glRotatef(90, 0, 1, 0); gluDisk(quad, 0, 0.040f, 12, 1); glPopMatrix();
+        } else {                                                  // smartphone held landscape in both hands
+            glColor3f(0.06f, 0.06f, 0.08f);
+            glPushMatrix(); glTranslatef(cx, cy, 0); glScalef(0.014f, 0.075f, 0.16f); glutSolidCube(1.0); glPopMatrix();
+            glColor3f(0.45f, 0.75f, 1.0f);                         // lit screen facing the photographer
+            glPushMatrix(); glTranslatef(cx - 0.0085f, cy, 0); glScalef(0.004f, 0.064f, 0.145f); glutSolidCube(1.0); glPopMatrix();
+            glColor3f(0.02f, 0.02f, 0.03f);                        // rear lens
+            glPushMatrix(); glTranslatef(cx + 0.010f, cy + 0.022f, 0.06f); glScalef(0.008f, 0.016f, 0.016f); glutSolidCube(1.0); glPopMatrix();
         }
         float ft = fmodf(t + p.lookPh * 3.1f, p.flashPer);
-        if (ft < 0.12f) {
-            float a = 1.f - ft / 0.12f;
+        if (ft < 0.22f) {                                         // camera flash
+            float a = 1.f - ft / 0.22f;
+            float fx = (p.cam == 2) ? cx + 0.17f : cx + 0.03f;
             glDisable(GL_LIGHTING); glEnable(GL_BLEND); glBlendFunc(GL_SRC_ALPHA, GL_ONE); glDepthMask(GL_FALSE);
             glColor4f(1.f, 1.f, 0.95f, a);
-            glPushMatrix(); glTranslatef(0.43f, 1.60f, 0); glutSolidSphere(0.07f, 8, 6); glPopMatrix();
-            glColor4f(1.f, 1.f, 0.9f, 0.18f * a);
-            glPushMatrix(); glTranslatef(0.43f, 1.60f, 0); glutSolidSphere(0.40f, 10, 8); glPopMatrix();
+            glPushMatrix(); glTranslatef(fx, cy + 0.02f, 0); glutSolidSphere(0.075f, 10, 8); glPopMatrix();
+            glColor4f(1.f, 1.f, 0.85f, 0.22f * a);
+            glPushMatrix(); glTranslatef(fx, cy + 0.02f, 0); glutSolidSphere(0.45f, 12, 10); glPopMatrix();
+            glColor4f(1.f, 1.f, 0.95f, 0.8f * a); glLineWidth(2.f);   // little star rays
+            glBegin(GL_LINES);
+            for (int r = 0; r < 4; r++) { float an = r * 0.785f; glVertex3f(fx, cy + 0.02f + 0.20f * sinf(an), 0.20f * cosf(an)); glVertex3f(fx, cy + 0.02f - 0.20f * sinf(an), -0.20f * cosf(an)); }
+            glEnd(); glLineWidth(1.f);
             glDepthMask(GL_TRUE); glDisable(GL_BLEND); glEnable(GL_LIGHTING);
         }
     }
@@ -2658,13 +3192,13 @@ static void display() {
     for (size_t i = 0; i < fish.size(); i++) drawFish(fish[i]);
     for (int k = 0; k < NSHARK; k++) {
         static const float scl[NSHARK] = {1.25f, 0.8f, 1.1f};
-        drawShark(sharkPoseK(k, simT), scl[k], k, k * 1.7f);
+        drawShark(sharkPoseK(k, simT), scl[k] * SHARK_K, k, k * 1.7f);
     }
     {
         static const float rs[NRAY] = {1.f, 0.75f, 1.3f};
         for (int k = 0; k < NRAY; k++) drawRay(rayPoseK(k, simT), k * 2.f, rs[k]);
         static const float ts[NTURTLE] = {1.f, 0.8f, 1.2f, 0.7f};
-        for (int k = 0; k < NTURTLE; k++) drawTurtle(turtlePoseK(k, simT), ts[k], k * 1.3f);
+        for (int k = 0; k < NTURTLE; k++) drawTurtle(turtlePoseK(k, simT), ts[k] * TURTLE_K, k * 1.3f);
     }
     for (int k = 0; k < NOCTO; k++) drawOctopus(k);
 
